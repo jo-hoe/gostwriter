@@ -14,7 +14,7 @@ Helm chart for deploying Gostwriter
 |-----|------|---------|-------------|
 | affinity | object | `{}` | Affinity rules for Pod scheduling |
 | configAsSecret | bool | `true` | Provide application configuration via file only (never env): By default, the chart renders the config as a Secret and mounts it at /app/config/config.yaml |
-| configRaw | string | `""` |  |
+| configRaw | string | `""` | Or provide raw config.yaml content (string). Prefer helm --set-file configRaw=path/to/config.yaml |
 | cronjob | object | `{"annotations":{},"args":[],"backoffLimit":1,"command":[],"concurrencyPolicy":"Forbid","enabled":false,"env":[],"failedJobsHistoryLimit":1,"image":{"pullPolicy":"","repository":"","tag":""},"labels":{},"resources":{},"schedule":"0 2 * * *","startingDeadlineSeconds":null,"successfulJobsHistoryLimit":1,"timeZone":""}` | Optional Kubernetes CronJob for scheduled tasks This chart does not define any default job logic. Configure command/args as needed. |
 | cronjob.backoffLimit | int | `1` | Job backoff limit |
 | cronjob.command | list | `[]` | Container command/args for the CronJob container (required for actual work) |
@@ -88,10 +88,23 @@ Helm chart for deploying Gostwriter
 | serviceAccount.automount | bool | `true` | Automatically mount a ServiceAccount's API credentials |
 | serviceAccount.create | bool | `true` | Specifies whether a service account should be created |
 | serviceAccount.name | string | `""` | The name of the service account to use. If not set and create is true, a name is generated using the fullname template |
-| target | object | `{"github":{"apiBaseUrl":"https://api.github.com","archive":{"enabled":false,"linkInFrontmatter":true,"path":"originals/"},"auth":{"token":""},"authorEmail":"bot@example.com","authorName":"Gostwriter Bot","basePath":"inbox/","branch":"main","commitMessageTemplate":"Add transcription {{ .JobID }}","enabled":true,"filenameTemplate":"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md","namingStrategy":"template","repositoryName":"yourrepo","repositoryOwner":"yourorg"}}` | Single target configuration (GitHub via REST API) IMPORTANT: For Kubernetes, do NOT use env expansion inside the config. Provide the token directly inside a Secret-backed config.yaml (via configRaw or existingConfigSecret). |
-| target.github | object | `{"apiBaseUrl":"https://api.github.com","archive":{"enabled":false,"linkInFrontmatter":true,"path":"originals/"},"auth":{"token":""},"authorEmail":"bot@example.com","authorName":"Gostwriter Bot","basePath":"inbox/","branch":"main","commitMessageTemplate":"Add transcription {{ .JobID }}","enabled":true,"filenameTemplate":"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md","namingStrategy":"template","repositoryName":"yourrepo","repositoryOwner":"yourorg"}` | GitHub target configuration (REST API) |
+| target | object | `{"b2":{"archive":{"enabled":false,"linkInFrontmatter":true,"path":"inbox/originals/"},"auth":{"applicationKeyBase64":"","keyId":""},"basePath":"inbox/","bucketName":"my-letters-bucket","enabled":false,"endpointUrl":"","filenameTemplate":"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md","namingStrategy":"template","region":"us-west-004"},"github":{"apiBaseUrl":"https://api.github.com","archive":{"enabled":false,"linkInFrontmatter":true,"path":"originals/"},"auth":{"token":""},"authorEmail":"bot@example.com","authorName":"Gostwriter Bot","basePath":"inbox/","branch":"main","commitMessageTemplate":"Add transcription {{ .JobID }}","enabled":true,"filenameTemplate":"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md","frontmatter":{"enabled":false},"namingStrategy":"template","repositoryName":"yourrepo","repositoryOwner":"yourorg"}}` | Single target configuration (GitHub via REST API) IMPORTANT: For Kubernetes, do NOT use env expansion inside the config. Provide the token directly inside a Secret-backed config.yaml (via configRaw or existingConfigSecret). |
+| target.b2.archive | object | `{"enabled":false,"linkInFrontmatter":true,"path":"inbox/originals/"}` | Archive the original uploaded document into the bucket. Off by default. |
+| target.b2.archive.enabled | bool | `false` | Enable archiving of the original document |
+| target.b2.archive.linkInFrontmatter | bool | `true` | Add an `original` field to the transcription frontmatter |
+| target.b2.archive.path | string | `"inbox/originals/"` | Key prefix for originals (empty co-locates with the transcription) |
+| target.b2.auth.applicationKeyBase64 | string | `""` | B2 application key, base64-encoded (S3 secret access key). Encoding avoids YAML/shell quoting issues when the key contains awkward characters. Generate with: printf %s "<key>" | base64 |
+| target.b2.auth.keyId | string | `""` | B2 application key id (S3 access key id) |
+| target.b2.basePath | string | `"inbox/"` | Key prefix within the bucket (empty means bucket root) |
+| target.b2.bucketName | string | `"my-letters-bucket"` | B2 bucket name |
+| target.b2.enabled | bool | `false` | Enable/disable the Backblaze B2 (S3-compatible) target |
+| target.b2.endpointUrl | string | `""` | Optional S3 endpoint override (defaults to https://s3.<region>.backblazeb2.com) |
+| target.b2.filenameTemplate | string | `"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md"` | Go text/template for the object key; has .Timestamp, .JobID, etc. |
+| target.b2.namingStrategy | string | `"template"` | Naming strategy: "template" (default) or "ai" |
+| target.b2.region | string | `"us-west-004"` | Region from the bucket's S3 endpoint, e.g. "us-west-004" |
+| target.github | object | `{"apiBaseUrl":"https://api.github.com","archive":{"enabled":false,"linkInFrontmatter":true,"path":"originals/"},"auth":{"token":""},"authorEmail":"bot@example.com","authorName":"Gostwriter Bot","basePath":"inbox/","branch":"main","commitMessageTemplate":"Add transcription {{ .JobID }}","enabled":true,"filenameTemplate":"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md","frontmatter":{"enabled":false},"namingStrategy":"template","repositoryName":"yourrepo","repositoryOwner":"yourorg"}` | GitHub target configuration (REST API) |
 | target.github.apiBaseUrl | string | `"https://api.github.com"` | Optional override for the GitHub API base URL (e.g., for GH Enterprise) |
-| target.github.archive | object | `{"enabled":false,"linkInFrontmatter":false,"path":"originals/"}` | Archive the original uploaded document into the repository. Off by default. |
+| target.github.archive | object | `{"enabled":false,"linkInFrontmatter":true,"path":"originals/"}` | Archive the original uploaded document into the repository. Off by default. |
 | target.github.archive.enabled | bool | `false` | Enable archiving of the original document |
 | target.github.archive.linkInFrontmatter | bool | `true` | When true, adds an `original` field to the YAML frontmatter of the transcription pointing to the archived original. Has no effect when archive.enabled is false. Defaults to true so archiving always produces a discoverable link. |
 | target.github.archive.path | string | `"originals/"` | Repository sub-path where originals are committed. Leave empty ("") to co-locate originals in the same folder as the transcription (basePath); originals keep the transcription's filename but their own extension. A Markdown original cannot share the transcription folder. |
@@ -103,6 +116,8 @@ Helm chart for deploying Gostwriter
 | target.github.commitMessageTemplate | string | `"Add transcription {{ .JobID }}"` | Go text/template for commit message |
 | target.github.enabled | bool | `true` | Enable/disable the GitHub target |
 | target.github.filenameTemplate | string | `"{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md"` | Go text/template for filename; has .Timestamp, .JobID, etc. |
-| target.github.namingStrategy | string | `"template"` | Naming strategy: "template" uses filenameTemplate; "ai" asks the LLM for a slug with automatic collision avoidance (does not require filenameTemplate). |
+| target.github.frontmatter | object | `{"enabled":false}` | Prepend a YAML frontmatter block to each transcription with provenance fields (source, source_hash, transcriptionDate). Off by default. |
+| target.github.frontmatter.enabled | bool | `false` | Enable frontmatter generation |
+| target.github.namingStrategy | string | `"template"` | Naming strategy for the output file. "template" uses filenameTemplate (default behaviour). "ai" asks the LLM for a descriptive slug (reusing the transcription conversation for prompt-cache reuse) and prepends a full timestamp, producing "YYYYMMDD-HHMMSS-<slug>.md" with automatic collision avoidance. The "ai" strategy does not require filenameTemplate. |
 | target.github.repositoryOwner | string | `"yourorg"` | GitHub repository owner and name |
 | tolerations | list | `[]` | Tolerations for Pod assignment |
