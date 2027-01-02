@@ -81,9 +81,11 @@ type AnthropicSettings struct {
 	Timeout      time.Duration `yaml:"timeout"`      // HTTP client timeout; 0 → default of 5m
 }
 
-// TargetsConfig groups all possible target backends.
+// TargetsConfig groups all possible target backends. More than one target may
+// be enabled at once; each enabled target receives every transcription.
 type TargetsConfig struct {
 	GitHub GitHubTargetConfig `yaml:"github"`
+	B2     B2TargetConfig     `yaml:"b2"`
 }
 
 // GitHubTargetConfig config for posting to a GitHub repository via REST API.
@@ -126,6 +128,31 @@ type FrontmatterConfig struct {
 // GitHubAuthConfig holds token-based auth (Personal Access Token).
 type GitHubAuthConfig struct {
 	Token string `yaml:"token"` // PAT; supports env expansion
+}
+
+// B2TargetConfig configures posting to a Backblaze B2 bucket via the
+// S3-compatible API. It is intentionally parallel to GitHubTargetConfig so the
+// same naming strategies and archive behaviour apply.
+type B2TargetConfig struct {
+	Enabled          bool          `yaml:"enabled"`
+	BucketName       string        `yaml:"bucketName"`
+	Region           string        `yaml:"region"`   // e.g. "us-west-004"
+	BasePath         string        `yaml:"basePath"` // e.g. "inbox/"
+	FilenameTemplate string        `yaml:"filenameTemplate"`
+	NamingStrategy   string        `yaml:"namingStrategy"` // "template" (default) | "ai"
+	Archive          ArchiveConfig `yaml:"archive"`
+	Auth             B2AuthConfig  `yaml:"auth"`
+	// EndpointURL overrides the default S3 endpoint
+	// (https://s3.<region>.backblazeb2.com). Primarily for testing against a
+	// local S3-compatible server.
+	EndpointURL string `yaml:"endpointUrl"`
+}
+
+// B2AuthConfig holds Backblaze B2 application key credentials, used as the S3
+// access key id and secret access key.
+type B2AuthConfig struct {
+	KeyID          string `yaml:"keyId"`          // B2 application key ID (S3 access key id)
+	ApplicationKey string `yaml:"applicationKey"` // B2 application key (S3 secret access key)
 }
 
 // ByteSize represents a size in bytes that unmarshals from strings like "10Mi", "20MB", "512KiB", "1024".
@@ -345,6 +372,26 @@ func postProcessTargets(cfg *Config) error {
 			}
 		}
 	}
+
+	// B2 target
+	if cfg.Target.B2.Enabled {
+		cfg.Target.B2.BasePath = normalizePathPrefix(cfg.Target.B2.BasePath)
+		if strings.TrimSpace(cfg.Target.B2.NamingStrategy) == "" {
+			cfg.Target.B2.NamingStrategy = "template"
+		}
+		if cfg.Target.B2.Archive.Enabled {
+			// Co-locate originals with the transcription when no path is given
+			// (same rule as the GitHub target).
+			if strings.TrimSpace(cfg.Target.B2.Archive.Path) == "" {
+				cfg.Target.B2.Archive.Path = cfg.Target.B2.BasePath
+			}
+			cfg.Target.B2.Archive.Path = normalizePathPrefix(cfg.Target.B2.Archive.Path)
+			if cfg.Target.B2.Archive.LinkInFrontmatter == nil {
+				t := true
+				cfg.Target.B2.Archive.LinkInFrontmatter = &t
+			}
+		}
+	}
 	return nil
 }
 
@@ -358,7 +405,7 @@ func validate(cfg *Config) error {
 	}
 
 	// Ensure at least one target is enabled
-	if !cfg.Target.GitHub.Enabled {
+	if !cfg.Target.GitHub.Enabled && !cfg.Target.B2.Enabled {
 		return errors.New("no target enabled")
 	}
 
@@ -394,6 +441,32 @@ func validate(cfg *Config) error {
 		// stem but a different extension, so they do not collide with the .md.
 		// A same-folder original that is itself Markdown is rejected at archive
 		// time by the target, where the original's extension is known.
+	}
+
+	// Validate B2 target
+	if cfg.Target.B2.Enabled {
+		b := cfg.Target.B2
+		if strings.TrimSpace(b.BucketName) == "" {
+			return fmt.Errorf("b2.bucketName is required")
+		}
+		if strings.TrimSpace(b.Region) == "" {
+			return fmt.Errorf("b2.region is required")
+		}
+		if strings.TrimSpace(b.Auth.KeyID) == "" {
+			return fmt.Errorf("b2.auth.keyId is required")
+		}
+		if strings.TrimSpace(b.Auth.ApplicationKey) == "" {
+			return fmt.Errorf("b2.auth.applicationKey is required")
+		}
+		if b.NamingStrategy != "ai" && strings.TrimSpace(b.FilenameTemplate) == "" {
+			return fmt.Errorf("b2.filenameTemplate is required")
+		}
+		switch b.NamingStrategy {
+		case "template", "ai":
+			// valid
+		default:
+			return fmt.Errorf("b2.namingStrategy must be \"template\" or \"ai\", got %q", b.NamingStrategy)
+		}
 	}
 	return nil
 }

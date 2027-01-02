@@ -51,6 +51,17 @@ func TestHelmChartDefaultConfigParses(t *testing.T) {
 	}{
 		{"secret-default", nil},
 		{"configmap", []string{"--set", "configAsSecret=false"}},
+		{"secret-with-b2", []string{
+			"--set", "target.b2.enabled=true",
+			"--set", "target.b2.auth.keyId=k",
+			"--set", "target.b2.auth.applicationKey=s",
+		}},
+		{"configmap-with-b2", []string{
+			"--set", "configAsSecret=false",
+			"--set", "target.b2.enabled=true",
+			"--set", "target.b2.auth.keyId=k",
+			"--set", "target.b2.auth.applicationKey=s",
+		}},
 	}
 
 	for _, tc := range cases {

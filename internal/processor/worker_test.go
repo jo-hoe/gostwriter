@@ -345,7 +345,10 @@ func TestWorker_PopulatesOriginal_WhenArchiveEnabled(t *testing.T) {
 	}
 }
 
-func TestWorker_OriginalNil_WhenArchiveDisabled(t *testing.T) {
+func TestWorker_AlwaysPopulatesOriginal(t *testing.T) {
+	// The worker always supplies the original upload in the request; each target
+	// decides whether to archive based on its own config. This keeps a single
+	// shared request valid when fanning out to multiple targets.
 	llmClient := &llmMock{out: "body text"}
 	worker, tgt, store := makeWorkerWithArchive(t, llmClient, false)
 
@@ -358,8 +361,11 @@ func TestWorker_OriginalNil_WhenArchiveDisabled(t *testing.T) {
 	if err := worker.Process(context.Background(), jobs.WorkItem{Job: job}); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
-	if tgt.lastReq.Original != nil {
-		t.Fatal("expected Original to be nil when archive disabled")
+	if tgt.lastReq.Original == nil {
+		t.Fatal("expected Original to always be populated from the upload")
+	}
+	if tgt.lastReq.Original.Extension != ".png" {
+		t.Fatalf("expected .png extension, got %q", tgt.lastReq.Original.Extension)
 	}
 }
 
@@ -466,5 +472,111 @@ func TestWorker_AINaming_SkippedForNonAIStrategy(t *testing.T) {
 	}
 	if tgt.lastReq.SuggestedSlug != nil {
 		t.Fatalf("expected nil SuggestedSlug for non-ai strategy, got %q", *tgt.lastReq.SuggestedSlug)
+	}
+}
+
+// recordingTarget records every request it receives and returns a configured
+// result, so fan-out order and per-target delivery can be asserted.
+type recordingTarget struct {
+	name     string
+	location string
+	commit   string
+	reqs     []targets.TargetRequest
+}
+
+func (t *recordingTarget) Name() string { return t.name }
+func (t *recordingTarget) Post(_ context.Context, req targets.TargetRequest) (targets.TargetResult, error) {
+	t.reqs = append(t.reqs, req)
+	return targets.TargetResult{TargetName: t.name, Location: t.location, Commit: t.commit}, nil
+}
+
+func TestWorker_FanOutToAllEnabledTargets(t *testing.T) {
+	store := newMemStore()
+	gh := &recordingTarget{name: "github", location: "github:o/r@main:inbox/f.md", commit: "sha1"}
+	b2 := &recordingTarget{name: "b2", location: "b2:bucket/inbox/f.md", commit: "etag1"}
+	reg := targets.NewRegistry()
+	reg.Add(gh)
+	reg.Add(b2)
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			CallbackRetries: 1,
+			CallbackBackoff: 10 * time.Millisecond,
+			StorageDir:      t.TempDir(),
+			MaxUploadSize:   config.ByteSize(10 * 1024 * 1024),
+		},
+		Target: config.TargetsConfig{
+			GitHub: config.GitHubTargetConfig{Enabled: true},
+			B2:     config.B2TargetConfig{Enabled: true},
+		},
+	}
+	worker := New(discardLogger(), cfg, store, &llmMock{out: "body"}, reg)
+
+	job := jobs.Job{
+		ID: "jfan", ImagePath: makeTempImage(t), MimeType: common.MimeImagePNG,
+		TargetName: "github,b2", Stage: jobs.StageQueued, CreatedAt: time.Now().UTC(),
+	}
+	_ = store.CreateJob(context.Background(), &job)
+
+	if err := worker.Process(context.Background(), jobs.WorkItem{Job: job}); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+
+	// Both targets received exactly one request.
+	if len(gh.reqs) != 1 || len(b2.reqs) != 1 {
+		t.Fatalf("expected each target to get 1 request, got github=%d b2=%d", len(gh.reqs), len(b2.reqs))
+	}
+
+	// The stored result combines both targets' locations and commits.
+	stored, _ := store.GetJob(context.Background(), "jfan")
+	if stored.Stage != jobs.StageCompleted {
+		t.Fatalf("stage = %q want completed", stored.Stage)
+	}
+	loc := ""
+	if stored.TargetLocation != nil {
+		loc = *stored.TargetLocation
+	}
+	for _, want := range []string{"github=github:o/r@main:inbox/f.md", "b2=b2:bucket/inbox/f.md"} {
+		if !strings.Contains(loc, want) {
+			t.Fatalf("combined location %q missing %q", loc, want)
+		}
+	}
+	com := ""
+	if stored.TargetCommit != nil {
+		com = *stored.TargetCommit
+	}
+	if !strings.Contains(com, "github=sha1") || !strings.Contains(com, "b2=etag1") {
+		t.Fatalf("combined commit %q missing per-target values", com)
+	}
+}
+
+func TestWorker_FanOut_FailsWhenTargetNotRegistered(t *testing.T) {
+	store := newMemStore()
+	gh := &recordingTarget{name: "github", location: "loc", commit: "c"}
+	reg := targets.NewRegistry()
+	reg.Add(gh)
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			StorageDir:    t.TempDir(),
+			MaxUploadSize: config.ByteSize(10 * 1024 * 1024),
+		},
+		Target: config.TargetsConfig{GitHub: config.GitHubTargetConfig{Enabled: true}},
+	}
+	worker := New(discardLogger(), cfg, store, &llmMock{out: "body"}, reg)
+
+	// Job names a target that was never registered.
+	job := jobs.Job{
+		ID: "jmiss", ImagePath: makeTempImage(t), MimeType: common.MimeImagePNG,
+		TargetName: "github,b2", Stage: jobs.StageQueued, CreatedAt: time.Now().UTC(),
+	}
+	_ = store.CreateJob(context.Background(), &job)
+
+	if err := worker.Process(context.Background(), jobs.WorkItem{Job: job}); err == nil {
+		t.Fatal("expected error when a named target is not registered")
+	}
+	stored, _ := store.GetJob(context.Background(), "jmiss")
+	if stored.Stage != jobs.StageFailed {
+		t.Fatalf("stage = %q want failed", stored.Stage)
 	}
 }
