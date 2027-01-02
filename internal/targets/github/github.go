@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -16,6 +15,7 @@ import (
 	appcfg "github.com/jo-hoe/gostwriter/internal/config"
 	"github.com/jo-hoe/gostwriter/internal/naming"
 	"github.com/jo-hoe/gostwriter/internal/targets"
+	"github.com/jo-hoe/gostwriter/internal/targets/mdpath"
 )
 
 // Target implements a GitHub markdown post target using the GitHub REST API
@@ -91,7 +91,7 @@ func (t *Target) Post(ctx context.Context, req targets.TargetRequest) (targets.T
 
 	// Optionally archive the original document first.
 	if t.cfg.Archive.Enabled && req.Original != nil {
-		originalPath := swapDirExt(mdPath, t.cfg.Archive.Path, req.Original.Extension)
+		originalPath := mdpath.SwapDirExt(mdPath, t.cfg.Archive.Path, req.Original.Extension)
 		if originalPath == mdPath {
 			return targets.TargetResult{}, fmt.Errorf("archive original would overwrite transcription at %q: choose a distinct github.archive.path or a non-Markdown original", mdPath)
 		}
@@ -99,7 +99,7 @@ func (t *Target) Post(ctx context.Context, req targets.TargetRequest) (targets.T
 			return targets.TargetResult{}, fmt.Errorf("archive original: %w", err)
 		}
 		if t.cfg.Archive.LinkInFrontmatter != nil && *t.cfg.Archive.LinkInFrontmatter {
-			markdown = injectFrontmatterOriginal(markdown, relLink(mdPath, originalPath))
+			markdown = mdpath.InjectFrontmatterOriginal(markdown, mdpath.RelLink(mdPath, originalPath))
 		}
 	}
 
@@ -173,63 +173,6 @@ func (t *Target) putContents(ctx context.Context, repoPath string, content []byt
 
 // swapDirExt derives a sibling path from a repo path by replacing its directory
 // prefix with newDir and its extension with newExt. All paths are slash-separated.
-func swapDirExt(repoPath, newDir, newExt string) string {
-	base := path.Base(repoPath)
-	stem := strings.TrimSuffix(base, path.Ext(base))
-	return path.Join(newDir, stem+newExt)
-}
-
-// relLink returns a relative link from fromFile to toFile, both repo-root-relative
-// slash-separated paths, usable as a Markdown link target.
-func relLink(fromFile, toFile string) string {
-	fromDir := path.Dir(fromFile)
-	if fromDir == "." {
-		fromDir = ""
-	}
-	fromParts := splitPath(fromDir)
-	toParts := splitPath(toFile)
-
-	i := 0
-	for i < len(fromParts) && i < len(toParts)-1 && fromParts[i] == toParts[i] {
-		i++
-	}
-
-	var out []string
-	for range fromParts[i:] {
-		out = append(out, "..")
-	}
-	out = append(out, toParts[i:]...)
-	return path.Join(out...)
-}
-
-func splitPath(p string) []string {
-	p = strings.Trim(p, "/")
-	if p == "" {
-		return nil
-	}
-	return strings.Split(p, "/")
-}
-
-// injectFrontmatterOriginal adds an `original` field to the YAML frontmatter
-// of the Markdown document pointing to the archived original via a relative
-// link. If the document already starts with a frontmatter block (---…---) the
-// field is appended inside it; otherwise a minimal block is prepended.
-func injectFrontmatterOriginal(md, link string) string {
-	const sep = "---"
-	trimmed := strings.TrimLeft(md, "\n")
-	if strings.HasPrefix(trimmed, sep+"\n") {
-		// Find the closing ---
-		rest := trimmed[len(sep)+1:]
-		if idx := strings.Index(rest, "\n"+sep); idx >= 0 {
-			before := trimmed[:len(sep)+1+idx]       // opening --- + fields
-			after := rest[idx+1+len(sep):]           // after closing ---
-			return before + fmt.Sprintf("\noriginal: %s\n", link) + sep + after
-		}
-	}
-	// No existing frontmatter — prepend a minimal block.
-	return fmt.Sprintf("---\noriginal: %s\n---\n\n%s", link, trimmed)
-}
-
 func (t *Target) renderCommitMessage(req targets.TargetRequest) (string, error) {
 	data := t.templateData(req)
 	msg, err := t.render(t.cfg.CommitMessageTemplate, "Add transcription {{ .JobID }}", "commit", data)

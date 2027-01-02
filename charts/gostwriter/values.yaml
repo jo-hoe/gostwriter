@@ -235,6 +235,37 @@ target:
       # -- Personal access token for GitHub REST API
       token: ""
 
+  b2:
+    # -- Enable/disable the Backblaze B2 (S3-compatible) target
+    enabled: false
+    # -- B2 bucket name
+    bucketName: "my-letters-bucket"
+    # -- Region from the bucket's S3 endpoint, e.g. "us-west-004"
+    region: "us-west-004"
+    # -- Key prefix within the bucket (empty means bucket root)
+    basePath: "inbox/"
+    # -- Go text/template for the object key; has .Timestamp, .JobID, etc.
+    filenameTemplate: '{{ .Timestamp.Format "20060102-150405" }}-{{ .JobID }}.md'
+    # -- Naming strategy: "template" (default) or "ai"
+    namingStrategy: "template"
+    # -- Archive the original uploaded document into the bucket. Off by default.
+    archive:
+      # -- Enable archiving of the original document
+      enabled: false
+      # -- Key prefix for originals (empty co-locates with the transcription)
+      path: "inbox/originals/"
+      # -- Add an `original` field to the transcription frontmatter
+      linkInFrontmatter: true
+    auth:
+      # -- B2 application key id (S3 access key id)
+      keyId: ""
+      # -- B2 application key, base64-encoded (S3 secret access key). Encoding
+      # -- avoids YAML/shell quoting issues when the key contains awkward
+      # -- characters. Generate with: printf %s "<key>" | base64
+      applicationKeyBase64: ""
+    # -- Optional S3 endpoint override (defaults to https://s3.<region>.backblazeb2.com)
+    endpointUrl: ""
+
 # -- Optional Kubernetes CronJob for scheduled tasks
 # This chart does not define any default job logic. Configure command/args as needed.
 cronjob:

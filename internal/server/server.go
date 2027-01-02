@@ -96,16 +96,20 @@ func (svc *Service) handleCreateTranscription(w http.ResponseWriter, r *http.Req
 	}
 	uploaded := fileHeader[0]
 
-	// Target is fixed by configuration; request cannot override
-	// Derive target by enabled backend. Currently supports only GitHub.
-	targetName := ""
+	// Targets are fixed by configuration; a request cannot override them.
+	// Every enabled target receives the transcription.
+	var enabledTargets []string
 	if svc.Cfg.Target.GitHub.Enabled {
-		targetName = "github"
+		enabledTargets = append(enabledTargets, "github")
 	}
-	if targetName == "" {
+	if svc.Cfg.Target.B2.Enabled {
+		enabledTargets = append(enabledTargets, "b2")
+	}
+	if len(enabledTargets) == 0 {
 		http.Error(w, "no target configured", http.StatusServiceUnavailable)
 		return
 	}
+	targetName := strings.Join(enabledTargets, ",")
 
 	// Optional fields
 	callbackURLPtr, err := parseOptionalURL(r.FormValue("callback_url"))

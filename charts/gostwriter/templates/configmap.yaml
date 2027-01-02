@@ -72,5 +72,20 @@ data:
           enabled: {{ .Values.target.github.frontmatter.enabled }}
         auth:
           token: {{ .Values.target.github.auth.token | quote }}
+      b2:
+        enabled: {{ .Values.target.b2.enabled }}
+        bucketName: {{ .Values.target.b2.bucketName | quote }}
+        region: {{ .Values.target.b2.region | quote }}
+        basePath: {{ .Values.target.b2.basePath | quote }}
+        filenameTemplate: {{ .Values.target.b2.filenameTemplate | squote }}
+        namingStrategy: {{ .Values.target.b2.namingStrategy | quote }}
+        archive:
+          enabled: {{ .Values.target.b2.archive.enabled }}
+          path: {{ .Values.target.b2.archive.path | quote }}
+          linkInFrontmatter: {{ .Values.target.b2.archive.linkInFrontmatter }}
+        auth:
+          keyId: {{ .Values.target.b2.auth.keyId | quote }}
+          applicationKeyBase64: {{ .Values.target.b2.auth.applicationKeyBase64 | quote }}
+        endpointUrl: {{ .Values.target.b2.endpointUrl | quote }}
     {{- end }}
 {{- end }}

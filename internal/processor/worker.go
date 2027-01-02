@@ -89,10 +89,11 @@ func (w *Worker) Process(ctx context.Context, item jobs.WorkItem) error {
 		md = prependFrontmatter(md, job, data)
 	}
 
-	// When the AI naming strategy is selected, ask the LLM for a filename slug
-	// by continuing the transcription conversation (reusing cached context).
+	// When any enabled target uses the AI naming strategy, ask the LLM for a
+	// filename slug by continuing the transcription conversation (reusing cached
+	// context). The same slug is shared across targets.
 	var suggestedSlug *string
-	if w.Cfg.Target.GitHub.NamingStrategy == "ai" {
+	if w.anyTargetUsesAINaming() {
 		if slug := w.suggestFilenameSlug(ctx, job.ID, conv); slug != "" {
 			suggestedSlug = &slug
 		}
@@ -105,62 +106,52 @@ func (w *Worker) Process(ctx context.Context, item jobs.WorkItem) error {
 		w.finishWithError(job.ID, stageErr)
 		return stageErr
 	}
-	if w.Log != nil {
-		w.Log.Info("job posting", "job_id", job.ID, "target", job.TargetName)
-	}
 
-	t, ok := w.Targets.Get(job.TargetName)
-	if !ok {
-		w.finishWithError(job.ID, fmt.Errorf("target %q not registered", job.TargetName))
-		return fmt.Errorf("unknown target %q", job.TargetName)
-	}
-
+	// Build a request shared across all targets. Original is always supplied;
+	// each target decides whether to archive based on its own configuration.
 	req := targets.TargetRequest{
 		JobID:         job.ID,
 		Markdown:      md,
 		SuggestedSlug: suggestedSlug,
 		Metadata:      job.Metadata,
 		Timestamp:     time.Now().UTC(),
-	}
-
-	if w.Cfg.Target.GitHub.Archive.Enabled {
-		req.Original = &targets.OriginalDocument{
+		Original: &targets.OriginalDocument{
 			Content:   data,
 			Extension: filepath.Ext(job.ImagePath),
 			MimeType:  job.MimeType,
-		}
+		},
 	}
 
-	res, err := t.Post(ctx, req)
+	// Post to every target named on the job (the set of enabled targets).
+	results, err := w.postToTargets(ctx, job, req)
 	if err != nil {
-		postErr := fmt.Errorf("target post: %w", err)
-		w.finishWithError(job.ID, postErr)
-		return postErr
-	}
-	if w.Log != nil {
-		w.Log.Info("post completed", "job_id", job.ID, "target", res.TargetName, "location", res.Location, "commit", res.Commit)
+		w.finishWithError(job.ID, err)
+		return err
 	}
 
-	// Success
+	// Persist the combined result across all targets.
+	location, commit := combineResults(results)
 	done := time.Now().UTC()
-	if err := w.Store.SaveResult(ctx, job.ID, res.Location, res.Commit, done); err != nil {
+	if err := w.Store.SaveResult(ctx, job.ID, location, commit, done); err != nil {
 		return fmt.Errorf("save result: %w", err)
 	}
 	if w.Log != nil {
 		w.Log.Info("job completed", "job_id", job.ID)
 	}
 
-	// Callback if provided
+	// Callback if provided. Report the first target's result for backward
+	// compatibility; location/commit carry all targets' values.
 	if job.CallbackURL != nil && *job.CallbackURL != "" {
+		primary := results[0]
 		cbErr := w.sendCallbackWithRetry(ctx, *job.CallbackURL, callbackPayload{
 			JobID:  job.ID,
 			Status: common.StatusCompleted,
 			Stage:  string(jobs.StageCompleted),
 			Error:  nil,
 			Result: &callbackResult{
-				Target:   res.TargetName,
-				Location: res.Location,
-				Commit:   res.Commit,
+				Target:   primary.TargetName,
+				Location: location,
+				Commit:   commit,
 			},
 		})
 		if cbErr != nil {
@@ -169,6 +160,76 @@ func (w *Worker) Process(ctx context.Context, item jobs.WorkItem) error {
 	}
 
 	return nil
+}
+
+// targetNames returns the names of targets a job should be posted to, in a
+// deterministic order. A job's TargetName is a comma-separated list built by
+// the server from the set of enabled targets.
+func targetNames(job jobs.Job) []string {
+	var out []string
+	for n := range strings.SplitSeq(job.TargetName, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// anyTargetUsesAINaming reports whether any enabled target uses the AI naming
+// strategy, in which case a filename slug is worth requesting from the LLM.
+func (w *Worker) anyTargetUsesAINaming() bool {
+	if w.Cfg.Target.GitHub.Enabled && w.Cfg.Target.GitHub.NamingStrategy == "ai" {
+		return true
+	}
+	if w.Cfg.Target.B2.Enabled && w.Cfg.Target.B2.NamingStrategy == "ai" {
+		return true
+	}
+	return false
+}
+
+// postToTargets posts req to every target named on the job, in order. It fails
+// on the first target error so a partial failure is surfaced rather than
+// silently dropped.
+func (w *Worker) postToTargets(ctx context.Context, job jobs.Job, req targets.TargetRequest) ([]targets.TargetResult, error) {
+	names := targetNames(job)
+	if len(names) == 0 {
+		return nil, fmt.Errorf("job %q has no target", job.ID)
+	}
+	results := make([]targets.TargetResult, 0, len(names))
+	for _, name := range names {
+		t, ok := w.Targets.Get(name)
+		if !ok {
+			return nil, fmt.Errorf("target %q not registered", name)
+		}
+		if w.Log != nil {
+			w.Log.Info("job posting", "job_id", job.ID, "target", name)
+		}
+		res, err := t.Post(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("target %q post: %w", name, err)
+		}
+		if w.Log != nil {
+			w.Log.Info("post completed", "job_id", job.ID, "target", res.TargetName, "location", res.Location, "commit", res.Commit)
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
+// combineResults joins locations and commits across targets into single
+// strings for storage. A single target yields its bare values; multiple targets
+// yield "name=value" pairs joined by "; " so each target's outcome is visible.
+func combineResults(results []targets.TargetResult) (location, commit string) {
+	if len(results) == 1 {
+		return results[0].Location, results[0].Commit
+	}
+	locs := make([]string, 0, len(results))
+	commits := make([]string, 0, len(results))
+	for _, r := range results {
+		locs = append(locs, fmt.Sprintf("%s=%s", r.TargetName, r.Location))
+		commits = append(commits, fmt.Sprintf("%s=%s", r.TargetName, r.Commit))
+	}
+	return strings.Join(locs, "; "), strings.Join(commits, "; ")
 }
 
 func (w *Worker) finishWithError(jobID string, err error) {

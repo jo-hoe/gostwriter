@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
 	"github.com/jo-hoe/gostwriter/internal/common"
 	appcfg "github.com/jo-hoe/gostwriter/internal/config"
 	"github.com/jo-hoe/gostwriter/internal/jobs"
@@ -23,6 +25,7 @@ import (
 	"github.com/jo-hoe/gostwriter/internal/server"
 	"github.com/jo-hoe/gostwriter/internal/storage"
 	"github.com/jo-hoe/gostwriter/internal/targets"
+	b2Target "github.com/jo-hoe/gostwriter/internal/targets/b2"
 	githubTarget "github.com/jo-hoe/gostwriter/internal/targets/github"
 )
 
@@ -39,7 +42,7 @@ func parseLogLevel(s string) slog.Level {
 	}
 }
 
-func buildFileNamer(cfg appcfg.GitHubTargetConfig, httpClient *http.Client) (naming.FileNamer, error) {
+func buildGitHubFileNamer(cfg appcfg.GitHubTargetConfig, httpClient *http.Client) (naming.FileNamer, error) {
 	const defaultTpl = `{{ .Timestamp.Format "20060102-150405" }}-{{ .JobID }}.md`
 
 	var base naming.FileNamer
@@ -63,6 +66,31 @@ func buildFileNamer(cfg appcfg.GitHubTargetConfig, httpClient *http.Client) (nam
 			cfg.Branch,
 			cfg.Auth.Token,
 		)
+		return naming.NewCollisionNamer(base, checker, 0), nil
+	}
+	return base, nil
+}
+
+// buildB2FileNamer builds the file namer for the B2 target. The "ai" strategy
+// adds collision avoidance backed by HeadObject against the bucket, reusing the
+// same S3 client the target uploads with.
+func buildB2FileNamer(cfg appcfg.B2TargetConfig, client *s3.Client) (naming.FileNamer, error) {
+	const defaultTpl = `{{ .Timestamp.Format "20060102-150405" }}-{{ .JobID }}.md`
+
+	var base naming.FileNamer
+	switch cfg.NamingStrategy {
+	case "ai":
+		base = naming.NewAINamer(cfg.BasePath, ".md")
+	default: // "template"
+		var err error
+		base, err = naming.NewTemplateNamer(cfg.FilenameTemplate, defaultTpl, cfg.BasePath)
+		if err != nil {
+			return nil, fmt.Errorf("build template namer: %w", err)
+		}
+	}
+
+	if cfg.NamingStrategy == "ai" {
+		checker := naming.NewB2PathChecker(client, cfg.BucketName)
 		return naming.NewCollisionNamer(base, checker, 0), nil
 	}
 	return base, nil
@@ -101,19 +129,34 @@ func run() error {
 	// Uploader
 	uploader := storage.NewUploader(cfg.Server.StorageDir)
 
-	// Target (single)
+	// Targets (one or more enabled backends). Each enabled target is registered
+	// and receives every transcription.
 	reg := targets.NewRegistry()
 	if cfg.Target.GitHub.Enabled {
-		namer, err := buildFileNamer(cfg.Target.GitHub, http.DefaultClient)
+		namer, err := buildGitHubFileNamer(cfg.Target.GitHub, http.DefaultClient)
 		if err != nil {
-			return fmt.Errorf("build file namer: %w", err)
+			return fmt.Errorf("build github file namer: %w", err)
 		}
 		t, err := githubTarget.New("github", cfg.Target.GitHub, namer)
 		if err != nil {
 			return fmt.Errorf("init github target: %w", err)
 		}
 		reg.Add(t)
-	} else {
+	}
+	if cfg.Target.B2.Enabled {
+		client := b2Target.NewS3Client(cfg.Target.B2)
+		namer, err := buildB2FileNamer(cfg.Target.B2, client)
+		if err != nil {
+			return fmt.Errorf("build b2 file namer: %w", err)
+		}
+		t, err := b2Target.New("b2", cfg.Target.B2, namer)
+		if err != nil {
+			return fmt.Errorf("init b2 target: %w", err)
+		}
+		t.WithS3Client(client)
+		reg.Add(t)
+	}
+	if len(reg.Names()) == 0 {
 		return fmt.Errorf("no enabled target configured")
 	}
 

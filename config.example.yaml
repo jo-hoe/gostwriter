@@ -66,7 +66,8 @@ llm:
     delay: 2s
     prefix: "Transcribed by Mock"
 
-# Single target configuration
+# Targets receive the transcription. One or more may be enabled at once; every
+# enabled target gets a copy of each transcription.
 target:
   github:
     enabled: true
@@ -88,3 +89,36 @@ target:
     namingStrategy: "template"
     auth:
       token: "${GITHUB_TOKEN}"
+
+  # Backblaze B2 (S3-compatible) target. Uploads the transcription as a .md
+  # object; may be enabled alongside or instead of the GitHub target.
+  b2:
+    enabled: false
+    bucketName: "my-letters-bucket"
+    # Region taken from your B2 bucket's S3 endpoint, e.g. "us-west-004".
+    region: "us-west-004"
+    # Key prefix within the bucket (optional). Empty means the bucket root.
+    basePath: "inbox/"
+    filenameTemplate: "{{ .Timestamp.Format \"20060102-150405\" }}-{{ .JobID }}.md"
+    # Naming strategy: "template" (default) or "ai". "ai" reuses the
+    # transcription conversation for a descriptive slug and avoids collisions by
+    # checking the bucket with HeadObject.
+    namingStrategy: "template"
+    # Archive the original uploaded document into the bucket. Off by default.
+    archive:
+      enabled: false
+      # Key prefix for originals. Empty co-locates them with the transcription.
+      path: "inbox/originals/"
+      # Adds an `original` field to the transcription frontmatter pointing at the
+      # archived original. Defaults to true when archiving is enabled.
+      linkInFrontmatter: true
+    auth:
+      keyId: "${B2_KEY_ID}"
+      # The application key is supplied base64-encoded so awkward characters in
+      # the key do not need YAML quoting or shell escaping. Decoded at load
+      # time. Generate with: printf %s "<key>" | base64
+      # (For a plaintext key instead, use `applicationKey` -- set only one.)
+      applicationKeyBase64: "${B2_APPLICATION_KEY_BASE64}"
+    # Optional override of the S3 endpoint; defaults to
+    # https://s3.<region>.backblazeb2.com. Used primarily for testing.
+    endpointUrl: ""
