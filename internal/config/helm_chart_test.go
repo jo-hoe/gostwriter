@@ -54,13 +54,13 @@ func TestHelmChartDefaultConfigParses(t *testing.T) {
 		{"secret-with-b2", []string{
 			"--set", "target.b2.enabled=true",
 			"--set", "target.b2.auth.keyId=k",
-			"--set", "target.b2.auth.applicationKey=s",
+			"--set", "target.b2.auth.applicationKeyBase64=cw==",
 		}},
 		{"configmap-with-b2", []string{
 			"--set", "configAsSecret=false",
 			"--set", "target.b2.enabled=true",
 			"--set", "target.b2.auth.keyId=k",
-			"--set", "target.b2.auth.applicationKey=s",
+			"--set", "target.b2.auth.applicationKeyBase64=cw==",
 		}},
 	}
 

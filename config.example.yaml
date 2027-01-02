@@ -114,7 +114,11 @@ target:
       linkInFrontmatter: true
     auth:
       keyId: "${B2_KEY_ID}"
-      applicationKey: "${B2_APPLICATION_KEY}"
+      # The application key is supplied base64-encoded so awkward characters in
+      # the key do not need YAML quoting or shell escaping. Decoded at load
+      # time. Generate with: printf %s "<key>" | base64
+      # (For a plaintext key instead, use `applicationKey` -- set only one.)
+      applicationKeyBase64: "${B2_APPLICATION_KEY_BASE64}"
     # Optional override of the S3 endpoint; defaults to
     # https://s3.<region>.backblazeb2.com. Used primarily for testing.
     endpointUrl: ""

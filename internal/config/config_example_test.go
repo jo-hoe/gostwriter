@@ -24,7 +24,7 @@ func TestConfigExampleParses(t *testing.T) {
 	// force the mock LLM so no provider endpoint is contacted.
 	t.Setenv("GITHUB_TOKEN", "dummy-token")
 	t.Setenv("B2_KEY_ID", "dummy-key")
-	t.Setenv("B2_APPLICATION_KEY", "dummy-secret")
+	t.Setenv("B2_APPLICATION_KEY_BASE64", "ZHVtbXktc2VjcmV0") // base64("dummy-secret")
 
 	dir := t.TempDir()
 	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -65,7 +65,7 @@ func TestConfigExampleB2Enabled(t *testing.T) {
 
 	t.Setenv("GITHUB_TOKEN", "dummy-token")
 	t.Setenv("B2_KEY_ID", "dummy-key")
-	t.Setenv("B2_APPLICATION_KEY", "dummy-secret")
+	t.Setenv("B2_APPLICATION_KEY_BASE64", "ZHVtbXktc2VjcmV0") // base64("dummy-secret")
 
 	dir := t.TempDir()
 	content := strings.ReplaceAll(string(raw), "\r\n", "\n")

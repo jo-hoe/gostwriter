@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +182,66 @@ func TestLoad_B2AINamingAllowsMissingTemplate(t *testing.T) {
 	}
 	if cfg.Target.B2.NamingStrategy != "ai" {
 		t.Fatalf("namingStrategy = %q", cfg.Target.B2.NamingStrategy)
+	}
+}
+
+func TestLoad_B2ApplicationKeyBase64Decoded(t *testing.T) {
+	// base64("awk$ward=key/with+signs") decoded into the plaintext key.
+	raw := "awk$ward=key/with+signs"
+	enc := base64.StdEncoding.EncodeToString([]byte(raw))
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyId: "k"
+      applicationKeyBase64: "`+enc+`"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Target.B2.Auth.ApplicationKey; got != raw {
+		t.Fatalf("decoded application key = %q want %q", got, raw)
+	}
+}
+
+func TestLoad_B2ApplicationKeyBase64Invalid(t *testing.T) {
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyId: "k"
+      applicationKeyBase64: "not!valid!base64"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error for invalid base64 application key")
+	}
+	if !strings.Contains(err.Error(), "base64") {
+		t.Fatalf("error %q does not mention base64", err.Error())
+	}
+}
+
+func TestLoad_B2ApplicationKeyBothFormsRejected(t *testing.T) {
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyId: "k"
+      applicationKey: "plain"
+      applicationKeyBase64: "cGxhaW4="
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error when both applicationKey and applicationKeyBase64 are set")
+	}
+	if !strings.Contains(err.Error(), "only one") {
+		t.Fatalf("error %q should explain the fields are mutually exclusive", err.Error())
 	}
 }

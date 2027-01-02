@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -150,9 +151,19 @@ type B2TargetConfig struct {
 
 // B2AuthConfig holds Backblaze B2 application key credentials, used as the S3
 // access key id and secret access key.
+//
+// The application key may be supplied either as plaintext (ApplicationKey) or
+// base64-encoded (ApplicationKeyBase64). The base64 form avoids YAML quoting
+// and shell-escaping hazards when the key contains awkward characters; it is
+// decoded into ApplicationKey during config loading. Exactly one of the two
+// must be set.
 type B2AuthConfig struct {
 	KeyID          string `yaml:"keyId"`          // B2 application key ID (S3 access key id)
-	ApplicationKey string `yaml:"applicationKey"` // B2 application key (S3 secret access key)
+	ApplicationKey string `yaml:"applicationKey"` // B2 application key (S3 secret access key), plaintext
+	// ApplicationKeyBase64 is the base64-encoded application key. When set it is
+	// decoded into ApplicationKey during loading. Mutually exclusive with
+	// ApplicationKey.
+	ApplicationKeyBase64 string `yaml:"applicationKeyBase64"`
 }
 
 // ByteSize represents a size in bytes that unmarshals from strings like "10Mi", "20MB", "512KiB", "1024".
@@ -378,6 +389,19 @@ func postProcessTargets(cfg *Config) error {
 		cfg.Target.B2.BasePath = normalizePathPrefix(cfg.Target.B2.BasePath)
 		if strings.TrimSpace(cfg.Target.B2.NamingStrategy) == "" {
 			cfg.Target.B2.NamingStrategy = "template"
+		}
+		// Decode a base64-encoded application key into its plaintext form. The
+		// base64 form lets awkward key characters travel through YAML and the
+		// chart without quoting or escaping.
+		if b64 := strings.TrimSpace(cfg.Target.B2.Auth.ApplicationKeyBase64); b64 != "" {
+			if strings.TrimSpace(cfg.Target.B2.Auth.ApplicationKey) != "" {
+				return fmt.Errorf("b2.auth: set only one of applicationKey or applicationKeyBase64")
+			}
+			decoded, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				return fmt.Errorf("b2.auth.applicationKeyBase64 is not valid base64: %w", err)
+			}
+			cfg.Target.B2.Auth.ApplicationKey = string(decoded)
 		}
 		if cfg.Target.B2.Archive.Enabled {
 			// Co-locate originals with the transcription when no path is given
