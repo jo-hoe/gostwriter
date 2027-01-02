@@ -46,26 +46,47 @@ func TestHelmChartDefaultConfigParses(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		args []string
+		name   string
+		args   []string
+		setEnv map[string]string
 	}{
-		{"secret-default", nil},
-		{"configmap", []string{"--set", "configAsSecret=false"}},
-		{"secret-with-b2", []string{
+		{name: "secret-default"},
+		{name: "configmap", args: []string{"--set", "configAsSecret=false"}},
+		{name: "secret-with-b2", args: []string{
 			"--set", "target.b2.enabled=true",
 			"--set", "target.b2.auth.keyId=k",
 			"--set", "target.b2.auth.applicationKeyBase64=cw==",
 		}},
-		{"configmap-with-b2", []string{
+		{name: "configmap-with-b2", args: []string{
 			"--set", "configAsSecret=false",
 			"--set", "target.b2.enabled=true",
 			"--set", "target.b2.auth.keyId=k",
 			"--set", "target.b2.auth.applicationKeyBase64=cw==",
 		}},
+		{
+			// Shared B2 Secret enabled: the rendered config carries
+			// ${B2_*_BASE64} refs that Load expands from the (here, test-set)
+			// environment, mirroring the envFrom-mounted Secret in-cluster.
+			name: "shared-b2-secret",
+			args: []string{
+				"--set", "target.b2.enabled=true",
+				"--set", "b2Secret.enabled=true",
+				"--set", "b2Secret.create=true",
+				"--set", "b2Secret.keyIdBase64=aw==",          // base64("k")
+				"--set", "b2Secret.applicationKeyBase64=cw==", // base64("s")
+			},
+			setEnv: map[string]string{
+				"B2_KEY_ID_BASE64":          "aw==",
+				"B2_APPLICATION_KEY_BASE64": "cw==",
+			},
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.setEnv {
+				t.Setenv(k, v)
+			}
 			dir := t.TempDir()
 			// Point storageDir at a writable temp dir: Load() calls MkdirAll on
 			// it, and the chart default (/app) is not writable under the CI

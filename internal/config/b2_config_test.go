@@ -245,3 +245,76 @@ func TestLoad_B2ApplicationKeyBothFormsRejected(t *testing.T) {
 		t.Fatalf("error %q should explain the fields are mutually exclusive", err.Error())
 	}
 }
+
+func TestLoad_B2KeyIDBase64Decoded(t *testing.T) {
+	rawKey := "005abc+key/id=="
+	rawApp := "K005app+secret/val=="
+	encKey := base64.StdEncoding.EncodeToString([]byte(rawKey))
+	encApp := base64.StdEncoding.EncodeToString([]byte(rawApp))
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyIdBase64: "`+encKey+`"
+      applicationKeyBase64: "`+encApp+`"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Target.B2.Auth.KeyID; got != rawKey {
+		t.Fatalf("decoded keyId = %q want %q", got, rawKey)
+	}
+	if got := cfg.Target.B2.Auth.ApplicationKey; got != rawApp {
+		t.Fatalf("decoded applicationKey = %q want %q", got, rawApp)
+	}
+}
+
+// TestLoad_B2SharedSecretEnvExpansion mirrors what the Helm chart renders when
+// the shared B2 Secret is enabled: the config carries ${B2_*_BASE64} refs that
+// os.ExpandEnv fills from the envFrom-mounted Secret, then the loader decodes
+// the base64 into the plaintext credentials.
+func TestLoad_B2SharedSecretEnvExpansion(t *testing.T) {
+	rawKey := "005keyid"
+	rawApp := "appkey+with/awkward=="
+	t.Setenv("B2_KEY_ID_BASE64", base64.StdEncoding.EncodeToString([]byte(rawKey)))
+	t.Setenv("B2_APPLICATION_KEY_BASE64", base64.StdEncoding.EncodeToString([]byte(rawApp)))
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyIdBase64: "${B2_KEY_ID_BASE64}"
+      applicationKeyBase64: "${B2_APPLICATION_KEY_BASE64}"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Target.B2.Auth.KeyID != rawKey || cfg.Target.B2.Auth.ApplicationKey != rawApp {
+		t.Fatalf("env-expanded base64 creds not decoded: keyId=%q app=%q", cfg.Target.B2.Auth.KeyID, cfg.Target.B2.Auth.ApplicationKey)
+	}
+}
+
+func TestLoad_B2KeyIDBothFormsRejected(t *testing.T) {
+	path := writeB2Config(t, `  b2:
+    enabled: true
+    bucketName: "letters"
+    region: "us-west-004"
+    filenameTemplate: "{{ .JobID }}.md"
+    auth:
+      keyId: "plain"
+      keyIdBase64: "cGxhaW4="
+      applicationKey: "s"
+`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected error when both keyId and keyIdBase64 are set")
+	}
+	if !strings.Contains(err.Error(), "only one") {
+		t.Fatalf("error %q should explain keyId fields are mutually exclusive", err.Error())
+	}
+}

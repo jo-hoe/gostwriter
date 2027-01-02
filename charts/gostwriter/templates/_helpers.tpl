@@ -56,3 +56,13 @@ default
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+Name of the shared B2 credentials Secret. Defaults to "b2-credentials" so it can
+be referenced identically across the gostwriter and backblaze-index-builder
+charts. Override via .Values.b2Secret.name.
+*/ -}}
+{{- define "gostwriter.b2SecretName" -}}
+{{- $b2 := .Values.b2Secret | default dict -}}
+{{- default "b2-credentials" $b2.name -}}
+{{- end -}}
