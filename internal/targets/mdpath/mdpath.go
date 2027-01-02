@@ -53,18 +53,34 @@ func splitPath(p string) []string {
 // the Markdown document pointing to the archived original via a relative link.
 // If the document already starts with a frontmatter block (---…---) the field
 // is appended inside it; otherwise a minimal block is prepended.
+//
+// Both LF and CRLF line endings are handled: an existing block opened with
+// "---\n" or "---\r\n" is detected, and the injected field adopts the block's
+// own newline style so the document's line endings stay consistent.
 func InjectFrontmatterOriginal(md, link string) string {
 	const sep = "---"
-	trimmed := strings.TrimLeft(md, "\n")
-	if strings.HasPrefix(trimmed, sep+"\n") {
-		// Find the closing ---
-		rest := trimmed[len(sep)+1:]
-		if idx := strings.Index(rest, "\n"+sep); idx >= 0 {
-			before := trimmed[:len(sep)+1+idx] // opening --- + fields
-			after := rest[idx+1+len(sep):]     // after closing ---
-			return before + fmt.Sprintf("\noriginal: %s\n", link) + sep + after
+	trimmed := strings.TrimLeft(md, "\r\n")
+
+	// An opening fence is "---" followed by its line ending. Detect the newline
+	// style (CRLF or LF) so the injected field and any prepended block match it.
+	var nl string
+	switch {
+	case strings.HasPrefix(trimmed, sep+"\r\n"):
+		nl = "\r\n"
+	case strings.HasPrefix(trimmed, sep+"\n"):
+		nl = "\n"
+	}
+
+	if nl != "" {
+		// Find the closing fence: a line ending followed by "---".
+		rest := trimmed[len(sep)+len(nl):]
+		if idx := strings.Index(rest, nl+sep); idx >= 0 {
+			before := trimmed[:len(sep)+len(nl)+idx] // opening fence + fields
+			after := rest[idx+len(nl)+len(sep):]     // after closing ---
+			return before + nl + "original: " + link + nl + sep + after
 		}
 	}
-	// No existing frontmatter — prepend a minimal block.
+	// No existing frontmatter — prepend a minimal block using LF.
 	return fmt.Sprintf("---\noriginal: %s\n---\n\n%s", link, trimmed)
 }
+

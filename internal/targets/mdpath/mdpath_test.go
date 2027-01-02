@@ -62,3 +62,42 @@ func TestInjectFrontmatterOriginal(t *testing.T) {
 		t.Errorf("original field not inside frontmatter block:\n%q", got)
 	}
 }
+
+// TestInjectFrontmatterOriginalCRLF guards against issue #110: for CRLF
+// documents the existing frontmatter block must be detected (not duplicated),
+// and the injected field must adopt the block's CRLF newline style.
+func TestInjectFrontmatterOriginalCRLF(t *testing.T) {
+	// Existing CRLF frontmatter — field appended inside the single block.
+	fm := "---\r\nsource: x\r\ntranscriptionDate: 2026-12-27T12:04:28Z\r\n---\r\n\r\n# Title\r\n\r\nbody"
+	got := InjectFrontmatterOriginal(fm, "originals/a.jpg")
+
+	// Exactly one block: two "---" fence markers, never four.
+	if n := strings.Count(got, "---"); n != 2 {
+		t.Fatalf("CRLF existing-FM should have exactly one block (2 fences), got %d:\n%q", n, got)
+	}
+	// Real fields preserved, original injected, no LF-only duplicate prepended.
+	for _, want := range []string{"source: x", "transcriptionDate: 2026-12-27T12:04:28Z", "original: originals/a.jpg"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("CRLF existing-FM missing %q:\n%q", want, got)
+		}
+	}
+	// The injected field must use CRLF, matching the block.
+	if !strings.Contains(got, "\r\noriginal: originals/a.jpg\r\n") {
+		t.Fatalf("injected field should adopt CRLF style:\n%q", got)
+	}
+	// The original field is inside the block (before the closing fence).
+	closing := strings.Index(got, "\r\n---")
+	if closing < 0 || !strings.Contains(got[:closing], "original:") {
+		t.Fatalf("original field not inside the CRLF frontmatter block:\n%q", got)
+	}
+
+	// CRLF document with NO frontmatter — a single block is prepended, not two.
+	got = InjectFrontmatterOriginal("# Title\r\n\r\nbody", "orig/a.pdf")
+	if n := strings.Count(got, "---"); n != 2 {
+		t.Fatalf("CRLF no-FM should prepend exactly one block (2 fences), got %d:\n%q", n, got)
+	}
+	if !strings.HasPrefix(got, "---\noriginal: orig/a.pdf\n---") {
+		t.Fatalf("CRLF no-FM case should prepend a minimal block:\n%q", got)
+	}
+}
+
