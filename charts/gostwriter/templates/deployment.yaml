@@ -25,6 +25,9 @@ spec:
         {{- else if and (not .Values.existingConfigSecret) .Values.configAsSecret }}
         checksum/config: {{ include (print $.Template.BasePath "/secret-config.yaml") . | sha256sum | quote }}
         {{- end }}
+        {{- if and (.Values.b2Secret | default dict).enabled (.Values.b2Secret | default dict).create }}
+        checksum/b2-secret: {{ include (print $.Template.BasePath "/secret-b2.yaml") . | sha256sum | quote }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "gostwriter.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
@@ -39,6 +42,11 @@ spec:
         - name: gostwriter
           image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if (.Values.b2Secret | default dict).enabled }}
+          envFrom:
+            - secretRef:
+                name: {{ include "gostwriter.b2SecretName" . }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}

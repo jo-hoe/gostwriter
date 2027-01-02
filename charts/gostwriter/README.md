@@ -13,6 +13,12 @@ Helm chart for deploying Gostwriter
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | Affinity rules for Pod scheduling |
+| b2Secret | object | `{"applicationKeyBase64":"","create":false,"enabled":false,"keyIdBase64":"","name":"b2-credentials"}` | Shared B2 credentials Secret, for running gostwriter and backblaze-index-builder against the same bucket with one set of credentials. When enabled, the B2 auth values in the rendered config.yaml are replaced by ${B2_KEY_ID_BASE64} / ${B2_APPLICATION_KEY_BASE64} references, the pod mounts the Secret via envFrom, and gostwriter decodes the base64 values at load time. Leave disabled to keep B2 credentials inline in the config (target.b2.auth). |
+| b2Secret.applicationKeyBase64 | string | `""` | base64-encoded B2 application key (only used when create is true) |
+| b2Secret.create | bool | `false` | Create the shared Secret here. Set true on exactly one of the two charts (gostwriter / backblaze-index-builder); false on the other, which then only references it by name. |
+| b2Secret.enabled | bool | `false` | Enable the shared B2 Secret mechanism (envFrom + ${...} in config) |
+| b2Secret.keyIdBase64 | string | `""` | base64-encoded B2 key id (only used when create is true) |
+| b2Secret.name | string | `"b2-credentials"` | Name of the shared Secret (must match across both charts) |
 | configAsSecret | bool | `true` | Provide application configuration via file only (never env): By default, the chart renders the config as a Secret and mounts it at /app/config/config.yaml |
 | configRaw | string | `""` | Or provide raw config.yaml content (string). Prefer helm --set-file configRaw=path/to/config.yaml |
 | cronjob | object | `{"annotations":{},"args":[],"backoffLimit":1,"command":[],"concurrencyPolicy":"Forbid","enabled":false,"env":[],"failedJobsHistoryLimit":1,"image":{"pullPolicy":"","repository":"","tag":""},"labels":{},"resources":{},"schedule":"0 2 * * *","startingDeadlineSeconds":null,"successfulJobsHistoryLimit":1,"timeZone":""}` | Optional Kubernetes CronJob for scheduled tasks This chart does not define any default job logic. Configure command/args as needed. |

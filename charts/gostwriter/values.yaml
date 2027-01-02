@@ -266,6 +266,26 @@ target:
     # -- Optional S3 endpoint override (defaults to https://s3.<region>.backblazeb2.com)
     endpointUrl: ""
 
+# -- Shared B2 credentials Secret, for running gostwriter and
+# backblaze-index-builder against the same bucket with one set of credentials.
+# When enabled, the B2 auth values in the rendered config.yaml are replaced by
+# ${B2_KEY_ID_BASE64} / ${B2_APPLICATION_KEY_BASE64} references, the pod mounts
+# the Secret via envFrom, and gostwriter decodes the base64 values at load time.
+# Leave disabled to keep B2 credentials inline in the config (target.b2.auth).
+b2Secret:
+  # -- Enable the shared B2 Secret mechanism (envFrom + ${...} in config)
+  enabled: false
+  # -- Create the shared Secret here. Set true on exactly one of the two charts
+  # (gostwriter / backblaze-index-builder); false on the other, which then only
+  # references it by name.
+  create: false
+  # -- Name of the shared Secret (must match across both charts)
+  name: "b2-credentials"
+  # -- base64-encoded B2 key id (only used when create is true)
+  keyIdBase64: ""
+  # -- base64-encoded B2 application key (only used when create is true)
+  applicationKeyBase64: ""
+
 # -- Optional Kubernetes CronJob for scheduled tasks
 # This chart does not define any default job logic. Configure command/args as needed.
 cronjob:

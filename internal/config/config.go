@@ -152,14 +152,17 @@ type B2TargetConfig struct {
 // B2AuthConfig holds Backblaze B2 application key credentials, used as the S3
 // access key id and secret access key.
 //
-// The application key may be supplied either as plaintext (ApplicationKey) or
-// base64-encoded (ApplicationKeyBase64). The base64 form avoids YAML quoting
-// and shell-escaping hazards when the key contains awkward characters; it is
-// decoded into ApplicationKey during config loading. Exactly one of the two
-// must be set.
+// Each credential may be supplied either as plaintext (KeyID / ApplicationKey)
+// or base64-encoded (KeyIDBase64 / ApplicationKeyBase64). The base64 form avoids
+// YAML quoting and shell-escaping hazards when a value contains awkward
+// characters (real B2 keys contain `+` and `/`); it is decoded during config
+// loading. For each credential, set at most one of the two forms.
 type B2AuthConfig struct {
-	KeyID          string `yaml:"keyId"`          // B2 application key ID (S3 access key id)
+	KeyID          string `yaml:"keyId"`          // B2 application key ID (S3 access key id), plaintext
 	ApplicationKey string `yaml:"applicationKey"` // B2 application key (S3 secret access key), plaintext
+	// KeyIDBase64 is the base64-encoded key id. When set it is decoded into
+	// KeyID during loading. Mutually exclusive with KeyID.
+	KeyIDBase64 string `yaml:"keyIdBase64"`
 	// ApplicationKeyBase64 is the base64-encoded application key. When set it is
 	// decoded into ApplicationKey during loading. Mutually exclusive with
 	// ApplicationKey.
@@ -390,9 +393,19 @@ func postProcessTargets(cfg *Config) error {
 		if strings.TrimSpace(cfg.Target.B2.NamingStrategy) == "" {
 			cfg.Target.B2.NamingStrategy = "template"
 		}
-		// Decode a base64-encoded application key into its plaintext form. The
+		// Decode base64-encoded credentials into their plaintext form. The
 		// base64 form lets awkward key characters travel through YAML and the
 		// chart without quoting or escaping.
+		if b64 := strings.TrimSpace(cfg.Target.B2.Auth.KeyIDBase64); b64 != "" {
+			if strings.TrimSpace(cfg.Target.B2.Auth.KeyID) != "" {
+				return fmt.Errorf("b2.auth: set only one of keyId or keyIdBase64")
+			}
+			decoded, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				return fmt.Errorf("b2.auth.keyIdBase64 is not valid base64: %w", err)
+			}
+			cfg.Target.B2.Auth.KeyID = string(decoded)
+		}
 		if b64 := strings.TrimSpace(cfg.Target.B2.Auth.ApplicationKeyBase64); b64 != "" {
 			if strings.TrimSpace(cfg.Target.B2.Auth.ApplicationKey) != "" {
 				return fmt.Errorf("b2.auth: set only one of applicationKey or applicationKeyBase64")
